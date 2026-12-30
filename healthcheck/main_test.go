@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -23,11 +24,25 @@ func TestHealthcheck(t *testing.T) {
 		return
 	}
 
+	runProbe := func(t *testing.T, bind, legacy string, exitCode int, diagnostic string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHealthcheck$")
+		cmd.Env = []string{child + "=1", "LIVEKIT_JWT_BIND=" + bind, "LIVEKIT_JWT_PORT=" + legacy}
+		output, err := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitCode {
+			t.Errorf("probe should exit %d, got %v: %s", exitCode, err, output)
+		}
+		if !strings.Contains(string(output), diagnostic) {
+			t.Errorf("probe did not report %q: %s", diagnostic, output)
+		}
+	}
+
 	for _, tt := range []struct {
 		name, bind, legacy string
 		status, exitCode   int
 	}{
 		{"port-only bind", ":PORT", "", http.StatusOK, 0},
+		{"IPv6 wildcard with IPv4 listener", "[::]:PORT", "", http.StatusOK, 0},
 		{"explicit bind", "HOST", "", http.StatusOK, 0},
 		{"legacy port", "", "PORT", http.StatusOK, 0},
 		{"conflicting settings", "HOST", "PORT", http.StatusOK, 1},
@@ -57,27 +72,58 @@ func TestHealthcheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			resolve := strings.NewReplacer("HOST", addr, "PORT", port)
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHealthcheck$")
-			cmd.Env = []string{child + "=1", "LIVEKIT_JWT_BIND=" + resolve.Replace(tt.bind), "LIVEKIT_JWT_PORT=" + resolve.Replace(tt.legacy)}
-			output, err := cmd.CombinedOutput()
-			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tt.exitCode {
-				t.Fatalf("probe should exit %d, got %v: %s", tt.exitCode, err, output)
+			var diagnostic string
+			if tt.status != http.StatusOK {
+				diagnostic = fmt.Sprintf("status code %d", tt.status)
 			}
-			if tt.status != http.StatusOK && !strings.Contains(string(output), fmt.Sprintf("status code %d", tt.status)) {
-				t.Fatalf("probe did not report HTTP %d: %s", tt.status, output)
-			}
+			runProbe(t, resolve.Replace(tt.bind), resolve.Replace(tt.legacy), tt.exitCode, diagnostic)
 		})
 	}
+
+	t.Run("dual-stack localhost with a healthy IPv6 decoy", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "localhost:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := listener.Addr().(*net.TCPAddr)
+		if !addr.IP.Equal(net.IPv4(127, 0, 0, 1)) {
+			_ = listener.Close()
+			t.Skip("localhost does not bind on IPv4 loopback")
+		}
+		serve := func(listener net.Listener, status int) *http.Server {
+			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			})}
+			go func() { _ = server.Serve(listener) }()
+			t.Cleanup(func() { _ = server.Close() })
+			return server
+		}
+		server := serve(listener, http.StatusServiceUnavailable)
+
+		port := strconv.Itoa(addr.Port)
+		decoyListener, err := net.Listen("tcp6", net.JoinHostPort("::1", port))
+		if err != nil {
+			t.Skipf("IPv6 loopback unavailable: %v", err)
+		}
+		serve(decoyListener, http.StatusOK)
+
+		runProbe(t, "localhost:"+port, "", 1, "status code 503")
+		runProbe(t, ":"+port, "", 1, "status code 503")
+		if err := server.Close(); err != nil {
+			t.Fatal(err)
+		}
+		runProbe(t, "localhost:"+port, "", 1, "connection error")
+	})
 }
 
-func TestProbeURLIPv6(t *testing.T) {
-	for _, tt := range []struct{ bind, want string }{
-		{"[::]:8080", "http://[::1]:8080/healthz"},
-		{"[2001:db8::2]:8080", "http://[2001:db8::2]:8080/healthz"},
+func TestProbeAddressesIPv6(t *testing.T) {
+	for _, tt := range []struct{ bind, primary, fallback string }{
+		{"[::]:8080", "[::1]:8080", "127.0.0.1:8080"},
+		{"[2001:db8::2]:8080", "[2001:db8::2]:8080", ""},
 	} {
-		got, err := probeURL(t.Context(), tt.bind)
-		if err != nil || got != tt.want {
-			t.Errorf("probeURL(%q) = %q, %v; want %q", tt.bind, got, err, tt.want)
+		primary, fallback, err := probeAddresses(t.Context(), tt.bind)
+		if err != nil || primary != tt.primary || fallback != tt.fallback {
+			t.Errorf("probeAddresses(%q) = %q, %q, %v; want %q, %q", tt.bind, primary, fallback, err, tt.primary, tt.fallback)
 		}
 	}
 }

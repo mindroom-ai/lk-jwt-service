@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -28,31 +27,44 @@ func main() {
 	}
 }
 
-func probeURL(ctx context.Context, address string) (string, error) {
+// probeAddresses pins a concrete host to the same single address as Go's TCP listener.
+// Only a wildcard bind may use both loopback families.
+func probeAddresses(ctx context.Context, address string) (string, string, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
-		return "", fmt.Errorf("invalid JWT bind address: %w", err)
+		return "", "", fmt.Errorf("invalid JWT bind address: %w", err)
 	}
 	portNumber, err := net.DefaultResolver.LookupPort(ctx, "tcp", port)
 	if err != nil {
-		return "", fmt.Errorf("invalid JWT bind port: %w", err)
+		return "", "", fmt.Errorf("invalid JWT bind port: %w", err)
 	}
 	if portNumber == 0 {
-		return "", errors.New("cannot probe an ephemeral JWT bind port")
+		return "", "", errors.New("cannot probe an ephemeral JWT bind port")
 	}
+	port = strconv.Itoa(portNumber)
 
-	// An empty host allows either family; an explicit wildcard uses its own loopback.
-	if host == "" {
-		host = "localhost"
-	} else if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().WithZone("").IsUnspecified() {
-		if ip.Unmap().Is4() {
-			host = "127.0.0.1"
-		} else {
-			host = "::1"
+	first, second := "127.0.0.1", "::1"
+	if host != "" {
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid JWT bind host: %w", err)
+		}
+		// net.Listen("tcp", ...) uses the first IPv4 result, or the first IPv6 result if none exist.
+		ip := ips[0]
+		for _, candidate := range ips {
+			if candidate.IP.To4() != nil {
+				ip = net.IPAddr{IP: candidate.IP}
+				break
+			}
+		}
+		if !ip.IP.IsUnspecified() {
+			return net.JoinHostPort(ip.String(), port), "", nil
+		}
+		if ip.IP.To4() == nil {
+			first, second = second, first
 		}
 	}
-	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(portNumber)), Path: "/healthz"}
-	return endpoint.String(), nil
+	return net.JoinHostPort(first, port), net.JoinHostPort(second, port), nil
 }
 
 func checkHealth() error {
@@ -62,17 +74,28 @@ func checkHealth() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	endpoint, err := probeURL(ctx, address)
+	primary, fallback, err := probeAddresses(ctx, address)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	endpoint := url.URL{Scheme: "http", Host: primary, Path: "/healthz"}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return err
 	}
+	dialer := &net.Dialer{}
 	client := &http.Client{
 		// Probe the issuer directly; a proxy or redirect could report another server's health.
-		Transport: &http.Transport{},
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := dialer.DialContext(ctx, network, addr)
+				if err != nil && fallback != "" {
+					// Try the other family only before connecting, never after an HTTP failure.
+					return dialer.DialContext(ctx, network, fallback)
+				}
+				return conn, err
+			},
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
