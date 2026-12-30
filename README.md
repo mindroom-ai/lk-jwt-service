@@ -194,11 +194,13 @@ recommended.
 
 ### Example Caddy Config
 
+`handle_path` strips the `/livekit/jwt` prefix before proxying to the service.
+
 ```caddy
 matrix-rtc.domain.tld {
     bind xx.xx.xx.xx
 
-    handle /livekit/jwt* {
+    handle_path /livekit/jwt/* {
         reverse_proxy localhost:8080
     }
 }
@@ -304,7 +306,7 @@ LIVEKIT_INSECURE_SKIP_VERIFY_TLS="YES_I_KNOW_WHAT_I_AM_DOING" \
 LIVEKIT_URL="wss://matrix-rtc.m.localhost/livekit/sfu" \
 LIVEKIT_KEY=devkey \
 LIVEKIT_SECRET=secret \
-LIVEKIT_JWT_PORT=6080 \
+LIVEKIT_JWT_BIND=:6080 \
 LIVEKIT_FULL_ACCESS_HOMESERVERS=synapse.m.localhost \
 ./lk-jwt-service
 ```

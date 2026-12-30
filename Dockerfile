@@ -11,6 +11,7 @@ RUN go mod download
 
 COPY *.go ./
 COPY healthcheck ./healthcheck
+COPY internal ./internal
 
 ARG TARGETOS TARGETARCH
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o lk-jwt-service

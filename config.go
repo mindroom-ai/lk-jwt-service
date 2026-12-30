@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"lk-jwt-service/internal/bind"
 )
 
 type Config struct {
@@ -132,17 +134,9 @@ func parseConfig() (*Config, error) {
 		return nil, fmt.Errorf("LIVEKIT_FULL_ACCESS_HOMESERVERS environment variable must be set to the homeserver(s) you intend to serve — see README for guidance")
 	}
 
-	lkJwtBind := os.Getenv("LIVEKIT_JWT_BIND")
-	lkJwtPort := os.Getenv("LIVEKIT_JWT_PORT")
-	if lkJwtBind == "" {
-		if lkJwtPort == "" {
-			lkJwtPort = "8080"
-		} else {
-			slog.Warn("!!! LIVEKIT_JWT_PORT is deprecated, use LIVEKIT_JWT_BIND !!!")
-		}
-		lkJwtBind = fmt.Sprintf(":%s", lkJwtPort)
-	} else if lkJwtPort != "" {
-		return nil, fmt.Errorf("LIVEKIT_JWT_BIND and LIVEKIT_JWT_PORT must not be set together")
+	lkJwtBind, err := bind.Address()
+	if err != nil {
+		return nil, err
 	}
 
 	var sanityCheckInterval time.Duration
