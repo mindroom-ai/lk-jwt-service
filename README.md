@@ -98,29 +98,24 @@ sequenceDiagram
 
 ## 🚀 Installation
 
-Releases are available
-**[here](https://github.com/element-hq/lk-jwt-service/releases)**.
-
 ### 🐳 From Docker Image
 
 ```shell
 docker run -e LIVEKIT_URL="ws://somewhere" -e LIVEKIT_KEY=devkey -e LIVEKIT_SECRET=secret -e LIVEKIT_FULL_ACCESS_HOMESERVERS=example.com -p 8080:8080 ghcr.io/mindroom-ai/lk-jwt-service:latest
 ```
 
-### 📦 From Release
+### From source
 
-1. Download & mark as executable (example is amd64, replace with arm64 if needed):
+Install the Go toolchain specified in [`go.mod`](go.mod), then clone and build the MindRoom fork:
 
-```shell
-wget https://github.com/element-hq/lk-jwt-service/releases/latest/download/lk-jwt-service_linux_amd64
-chmod +x lk-jwt-service_linux_amd64
+```sh
+git clone https://github.com/mindroom-ai/lk-jwt-service.git
+cd lk-jwt-service
+go build -o lk-jwt-service
 ```
 
-3. Run locally:
-
-```shell
-LIVEKIT_URL="ws://somewhere" LIVEKIT_KEY=devkey LIVEKIT_SECRET=secret LIVEKIT_FULL_ACCESS_HOMESERVERS=example.com ./lk-jwt-service_linux_amd64
-```
+Set the required variables in the configuration table below and run `./lk-jwt-service`.
+The [upstream releases](https://github.com/element-hq/lk-jwt-service/releases) are Element builds, not builds of this fork.
 
 ## ⚙️ Configuration
 
@@ -131,9 +126,9 @@ Set environment variables to configure the service:
 | `LIVEKIT_URL`                                 | WebSocket URL of the LiveKit SFU                              | ✅ Yes                                               |         |
 | `LIVEKIT_KEY` / `LIVEKIT_KEY_FROM_FILE`       | API key or file path for LiveKit SFU                          | ✅ Yes                                               |         |
 | `LIVEKIT_SECRET` / `LIVEKIT_SECRET_FROM_FILE` | API secret or file path for LiveKit SFU                       | ✅ Yes                                               |         |
-| `LIVEKIT_KEY_FILE`                            | File path with `APIkey: secret` format                        | ⚠️ mutually exclusive with <code>LIVEKIT_{KEY&#124;SECRET}</code>    |         |
-| `LIVEKIT_JWT_BIND`                            | Address to bind the server to                                 | ❌ No, ⚠️ mutually exclusive with `LIVEKIT_JWT_PORT` | `:8080` |
-| `LIVEKIT_JWT_PORT`                            | ⚠️ Deprecated Port to bind the server to                      | ❌ No, ⚠️ mutually exclusive with `LIVEKIT_JWT_BIND` |         |
+| `LIVEKIT_KEY_FILE`                            | File path with `APIkey: secret` format; takes precedence over the other key and secret settings | ❌ No | |
+| `LIVEKIT_JWT_BIND`                            | Listen address (`host:port` or `:port`)                       | ❌ No | `:8080` |
+| `LIVEKIT_JWT_PORT`                            | Legacy port-only setting (deprecated); must not be set with `LIVEKIT_JWT_BIND` | ❌ No | |
 | `LIVEKIT_FULL_ACCESS_HOMESERVERS`             | Comma-separated list of full-access homeservers (`*` for all — see security note below) | ✅ Yes                                               |         |
 | `LIVEKIT_SANITY_CHECK_INTERVAL_SECONDS`       | Interval (seconds) at which delegated-leave jobs re-check that a connected participant is still on the SFU. Guards against missed SFU webhooks. Unset/`0` disables the sanity check. | ❌ No                                                | `0` (disabled) |
 | `LIVEKIT_LOG_LEVEL`                           | One of `debug`, `info`, `warn`/`warning`, `error`             | ❌ No                                                | `info` |
@@ -299,9 +294,9 @@ docker-compose -f ./dev-backend-docker-compose.yml -f ./playwright-backend-docke
 
 #### 🔑 Start the MatrixRTC Authorization Service locally
 
+[Build the MindRoom fork from source](#from-source) before running it with the local Element Call stack:
+
 ```sh
-git clone https://github.com/element-hq/lk-jwt-service
-cd lk-jwt-service
 LIVEKIT_INSECURE_SKIP_VERIFY_TLS="YES_I_KNOW_WHAT_I_AM_DOING" \
 LIVEKIT_URL="wss://matrix-rtc.m.localhost/livekit/sfu" \
 LIVEKIT_KEY=devkey \
