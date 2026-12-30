@@ -190,6 +190,7 @@ recommended.
 ### Example Caddy Config
 
 `handle_path` strips the `/livekit/jwt` prefix before proxying to the service.
+The fallback `handle` returns 404 for paths outside that prefix on this standalone site.
 
 ```caddy
 matrix-rtc.domain.tld {
@@ -197,6 +198,10 @@ matrix-rtc.domain.tld {
 
     handle_path /livekit/jwt/* {
         reverse_proxy localhost:8080
+    }
+
+    handle {
+        respond 404
     }
 }
 ```
